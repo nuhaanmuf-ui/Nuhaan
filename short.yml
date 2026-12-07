@@ -1,0 +1,56 @@
+name: Make a Short
+
+on:
+  schedule:
+    - cron: "0 6 * * *"   # 06:00 UTC daily
+    - cron: "0 14 * * *"  # 14:00 UTC daily (delete a line for 1 video/day)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  make-short:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install ffmpeg and fonts
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Install Python packages
+        run: pip install -r requirements.txt
+
+      - name: Create and upload the Short
+        run: python main.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_PRIVACY: ${{ vars.YT_PRIVACY || 'public' }}
+
+      - name: Keep the rendered video for 3 days (backup / manual upload)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: short
+          path: output/**/short.mp4
+          retention-days: 3
+          if-no-files-found: ignore
+
+      - name: Remember used topics
+        run: |
+          git config user.name "shorts-bot"
+          git config user.email "shorts-bot@users.noreply.github.com"
+          git add history.json || true
+          git commit -m "update topic history" || exit 0
+          git push
