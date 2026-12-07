@@ -65,7 +65,6 @@ def save_history(items):
 # --------------------------------------------------------------------------
 def generate_script(history):
     key = need_env("GEMINI_API_KEY")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{config.GEMINI_MODEL}:generateContent"
     recent = "\n".join(f"- {t}" for t in history[-60:]) or "(none yet)"
     words = int(config.TARGET_SECONDS * 2.5)
     prompt = f"""You write viral YouTube Shorts for a channel about: {config.NICHE}.
@@ -89,20 +88,26 @@ Return JSON with exactly these keys:
         "generationConfig": {"responseMimeType": "application/json", "temperature": 1.0},
     }
     last_err = None
-    for attempt in range(3):
-        try:
-            r = requests.post(url, headers={"x-goog-api-key": key}, json=body, timeout=90)
-            r.raise_for_status()
-            text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-            data = json.loads(text)
-            assert isinstance(data["title"], str) and isinstance(data["script"], str)
-            assert isinstance(data["search_terms"], list) and data["search_terms"]
-            data.setdefault("hashtags", [])
-            return data
-        except Exception as e:  # noqa: BLE001 - retry on any API/parse problem
-            last_err = e
-            log(f"script attempt {attempt + 1} failed: {e}")
-            time.sleep(5 * (attempt + 1))
+    # Try each model several times; 503/429 are usually temporary overloads.
+    for round_ in range(4):
+        for model in config.GEMINI_MODELS:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            try:
+                r = requests.post(url, headers={"x-goog-api-key": key}, json=body, timeout=90)
+                r.raise_for_status()
+                text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                data = json.loads(text)
+                if isinstance(data, list):
+                    data = data[0]
+                assert isinstance(data["title"], str) and isinstance(data["script"], str)
+                assert isinstance(data["search_terms"], list) and data["search_terms"]
+                data.setdefault("hashtags", [])
+                log(f"script written by {model}")
+                return data
+            except Exception as e:  # noqa: BLE001 - retry on any API/parse problem
+                last_err = e
+                log(f"{model} failed (round {round_ + 1}): {e}")
+        time.sleep(20 * (round_ + 1))
     sys.exit(f"Could not generate a script: {last_err}")
 
 
